@@ -1,0 +1,214 @@
+// Esquema completo y modernizado para Sistema de Cochera
+// Basado en el diagrama original de hace 10 años
+// Optimizado para Supabase con PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================
+// TABLA USUARIOS (modernizada)
+// =====================================================
+model Usuario {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre    String   @db.VarChar(100)
+  apellido  String   @db.VarChar(100)
+  email     String   @unique @db.VarChar(100)
+  password  String   @db.VarChar(255)
+  rol       RolEnum  @default(OPERADOR)
+  estado    EstadoEnum @default(ACTIVO)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relaciones
+  logins       Login[]
+  ingresos     Ingreso[]
+  salidas      Salida[]
+  observaciones Observacion[]
+
+  @@index([email], map: "idx_usuario_email")
+  @@index([estado], map: "idx_usuario_estado")
+  @@map("usuario")
+}
+
+// =====================================================
+// TABLA LOGIN (sesiones de usuario)
+// =====================================================
+model Login {
+  id           Int      @id @default(autoincrement())
+  idlogin      String   @db.Uuid
+  user         String   @db.VarChar(25)
+  password     String   @db.VarChar(25)
+  categoria    String   @db.VarChar(20)
+  fechaLogin   DateTime @default(now()) @map("fecha_login") @db.Timestamptz(6)
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  userAgent    String?  @map("user_agent") @db.Text
+  activo       Boolean  @default(true)
+
+  // Relación
+  usuario Usuario @relation(fields: [idlogin], references: [id], onDelete: Cascade)
+
+  @@index([user], map: "idx_login_user")
+  @@index([fechaLogin], map: "idx_login_fecha")
+  @@map("login")
+}
+
+// =====================================================
+// TABLA TIPOS DE VEHÍCULO (con precios)
+// =====================================================
+model TipoVehiculo {
+  id          Int      @id @default(autoincrement())
+  tipo        String   @unique @db.VarChar(50)
+  valor       Decimal  @db.Decimal(10,2) // Precio por hora
+  descripcion String?  @db.Text
+  activo      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relaciones
+  ingresos Ingreso[]
+
+  @@index([activo], map: "idx_tipovehiculo_activo")
+  @@map("tipovehiculo")
+}
+
+// =====================================================
+// TABLA TOLERANCIA (configuración de tiempos)
+// =====================================================
+model Tolerancia {
+  id            Int      @id @default(autoincrement())
+  nombre        String   @db.VarChar(50)
+  minutosGracia Int      @map("minutos_gracia") // 3, 4, 5 minutos
+  descripcion   String?  @db.Text
+  activo        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([activo], map: "idx_tolerancia_activo")
+  @@map("tolerancia")
+}
+
+// =====================================================
+// TABLA REGISTRO DE VEHÍCULOS (datos del vehículo)
+// =====================================================
+model Registro {
+  id            Int      @id @default(autoincrement())
+  placa         String   @unique @db.VarChar(20)
+  marca         String?  @db.VarChar(50)
+  modelo        String?  @db.VarChar(50)
+  color         String?  @db.VarChar(30)
+  observaciones String?  @db.Text
+  estado        EstadoEnum @default(ACTIVO)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relaciones
+  ingresos Ingreso[]
+
+  @@index([placa], map: "idx_registro_placa")
+  @@index([estado], map: "idx_registro_estado")
+  @@map("registro")
+}
+
+// =====================================================
+// TABLA INGRESO (entrada de vehículos)
+// =====================================================
+model Ingreso {
+  id             Int          @id @default(autoincrement())
+  horaingreso    DateTime     @map("hora_ingreso") @db.Time(6)
+  fechaingreso   DateTime     @map("fecha_ingreso") @db.Date
+  idregistro     Int          @map("id_registro")
+  idtipo         Int          @map("id_tipo")
+  idlogin        String       @map("id_login") @db.Uuid
+  observaciones  String?      @db.Text
+  estado         EstadoEnum   @default(ACTIVO)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relaciones
+  registro      Registro      @relation(fields: [idregistro], references: [id], onDelete: Cascade)
+  tipovehiculo  TipoVehiculo  @relation(fields: [idtipo], references: [id], onDelete: Restrict)
+  usuario       Usuario       @relation(fields: [idlogin], references: [id], onDelete: Restrict)
+  salidas       Salida[]
+  observacionesDetalle Observacion[]
+
+  @@index([fechaingreso], map: "idx_ingreso_fecha")
+  @@index([idregistro], map: "idx_ingreso_registro")
+  @@index([estado], map: "idx_ingreso_estado")
+  @@map("ingreso")
+}
+
+// =====================================================
+// TABLA SALIDA (salida de vehículos con cobro)
+// =====================================================
+model Salida {
+  id             Int       @id @default(autoincrement())
+  horasalida     DateTime  @map("hora_salida") @db.Time(6)
+  fechasalida    DateTime  @map("fecha_salida") @db.Date
+  idingreso      Int       @map("id_ingreso")
+  idlogin        String    @map("id_login") @db.Uuid
+  monto          Decimal?  @db.Decimal(10,2) // Monto cobrado
+  estadoPago     EstadoPagoEnum @default(PENDIENTE) @map("estado_pago")
+  observaciones  String?   @db.Text
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relaciones
+  ingreso Ingreso @relation(fields: [idingreso], references: [id], onDelete: Cascade)
+  usuario Usuario @relation(fields: [idlogin], references: [id], onDelete: Restrict)
+
+  @@index([fechasalida], map: "idx_salida_fecha")
+  @@index([idingreso], map: "idx_salida_ingreso")
+  @@index([estadoPago], map: "idx_salida_estado_pago")
+  @@map("salida")
+}
+
+// =====================================================
+// TABLA OBSERVACIONES (acciones del vehículo)
+// =====================================================
+model Observacion {
+  id          Int             @id @default(autoincrement())
+  titulo      String          @db.VarChar(100)
+  descripcion String          @db.Text
+  idregistro  Int?            @map("id_registro")
+  idingreso   Int?            @map("id_ingreso")
+  idusuario   String          @map("id_usuario") @db.Uuid
+  tipo        TipoObservacionEnum @default(INFORMATIVA)
+  fechaCreacion DateTime      @default(now()) @map("fecha_creacion") @db.Timestamptz(6)
+
+  // Relaciones
+  usuario Usuario  @relation(fields: [idusuario], references: [id], onDelete: Restrict)
+  ingreso Ingreso? @relation(fields: [idingreso], references: [id], onDelete: Cascade)
+
+  @@index([fechaCreacion], map: "idx_observacion_fecha")
+  @@index([tipo], map: "idx_observacion_tipo")
+  @@map("observacion")
+}
+
+// =====================================================
+// ENUMS (tipos de datos específicos)
+// =====================================================
+enum RolEnum {
+  ADMINISTRADOR
+  OPERADOR
+  SUPERVISOR
+}
+
+enum EstadoEnum {
+  ACTIVO
+  INACTIVO
+  SUSPENDIDO
+}
+
+enum EstadoPagoEnum {
+  PENDIENTE
+  PAGADO
+  EXONERADO
+}
+
+enum TipoObservacionEnum {
+  INFORMATIVA
+  ADVERTENCIA
+  INCIDENTE
+  POSITIVA
+}
